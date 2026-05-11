@@ -64,10 +64,64 @@ def test_try_cuda_returns_none_when_nvidia_smi_absent():
     assert result is None
 
 
-def test_try_rocm_returns_none_when_rocm_smi_absent():
+def test_try_rocm_returns_none_when_rocm_smi_absent_and_no_amd_opencl():
     with patch("detect._run_command", return_value=False):
-        result = detect._try_rocm()
+        with patch("detect._probe_opencl_amd", return_value=False):
+            result = detect._try_rocm()
     assert result is None
+
+
+def test_try_rocm_returns_rocm_on_windows_via_opencl(capsys):
+    import sys
+
+    with patch("detect._run_command", return_value=False):
+        with patch("detect._probe_opencl_amd", return_value=True):
+            import backends.rocm as rocm_mod
+
+            with patch.dict(sys.modules, {"backends.rocm": rocm_mod}):
+                result = detect._try_rocm()
+    assert result is not None
+    captured = capsys.readouterr()
+    assert "AMD GPU detected via OpenCL" in captured.out
+
+
+def test_probe_opencl_amd_returns_true_for_amd_platform():
+    cl_mock = MagicMock()
+    amd_platform = MagicMock()
+    amd_platform.name = "AMD Accelerated Parallel Processing"
+    cl_mock.get_platforms.return_value = [amd_platform]
+    with patch.dict(__import__("sys").modules, {"pyopencl": cl_mock}):
+        import importlib
+
+        importlib.reload(detect)
+        result = detect._probe_opencl_amd()
+    assert result is True
+
+
+def test_probe_opencl_amd_returns_false_for_no_amd_platform():
+    cl_mock = MagicMock()
+    nvidia_platform = MagicMock()
+    nvidia_platform.name = "NVIDIA CUDA"
+    cl_mock.get_platforms.return_value = [nvidia_platform]
+    with patch.dict(__import__("sys").modules, {"pyopencl": cl_mock}):
+        import importlib
+
+        importlib.reload(detect)
+        result = detect._probe_opencl_amd()
+    assert result is False
+
+
+def test_probe_opencl_amd_returns_false_on_exception():
+    with patch("builtins.__import__", side_effect=ImportError):
+        pass
+    cl_mock = MagicMock()
+    cl_mock.get_platforms.side_effect = Exception("OpenCL error")
+    with patch.dict(__import__("sys").modules, {"pyopencl": cl_mock}):
+        import importlib
+
+        importlib.reload(detect)
+        result = detect._probe_opencl_amd()
+    assert result is False
 
 
 def test_try_metal_returns_none_on_non_darwin():

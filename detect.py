@@ -50,56 +50,86 @@ def _try_cuda() -> types.ModuleType | None:
     return cuda
 
 
-def _try_rocm() -> types.ModuleType | None:
-    """Probe for ROCm. Return rocm backend module if available, else None."""
-    if not _run_command(["rocm-smi"]):
-        return None
-
-    # Try cupy ROCm build
+def _probe_opencl_amd() -> bool:
+    """Return True if an AMD OpenCL platform is visible on this system."""
     try:
-        import cupy  # noqa: F401
+        import pyopencl as cl
 
-        from backends import rocm
+        for plat in cl.get_platforms():
+            name = plat.name.lower()
+            if "amd" in name or "advanced micro devices" in name:
+                return True
+        return False
+    except Exception:
+        return False
 
-        print("[backend] ROCm selected: rocm-smi found, cupy ROCm available")
-        return rocm
-    except ImportError:
-        pass
 
-    if _pip_install("cupy-rocm-5-0"):
+def _try_rocm() -> types.ModuleType | None:
+    """Probe for AMD GPU via ROCm (Linux) or OpenCL (Windows/cross-platform).
+
+    Linux path: rocm-smi present → try cupy-ROCm, then pyopencl.
+    Windows path: rocm-smi absent → try pyopencl and check for AMD platform.
+    Returns rocm backend module if any AMD GPU is reachable, else None.
+    """
+    if _run_command(["rocm-smi"]):
+        # Linux ROCm path: rocm-smi found, try cupy-ROCm first then pyopencl
         try:
             import cupy  # noqa: F401
 
             from backends import rocm
 
-            print("[backend] ROCm selected: rocm-smi found, cupy ROCm installed")
+            print("[backend] ROCm selected: rocm-smi found, cupy ROCm available")
             return rocm
         except ImportError:
             pass
 
-    # Fall back to pyopencl
-    try:
-        import pyopencl  # noqa: F401
+        if _pip_install("cupy-rocm-5-0"):
+            try:
+                import cupy  # noqa: F401
 
-        from backends import rocm
+                from backends import rocm
 
-        print("[backend] ROCm selected: rocm-smi found, using pyopencl fallback")
-        return rocm
-    except ImportError:
-        pass
+                print("[backend] ROCm selected: rocm-smi found, cupy ROCm installed")
+                return rocm
+            except ImportError:
+                pass
 
-    if _pip_install("pyopencl"):
         try:
             import pyopencl  # noqa: F401
 
             from backends import rocm
 
-            print("[backend] ROCm selected: rocm-smi found, pyopencl installed")
+            print("[backend] ROCm selected: rocm-smi found, using pyopencl fallback")
             return rocm
         except ImportError:
             pass
 
-    print("[detect] WARNING: rocm-smi found but no GPU library available, falling through")
+        if _pip_install("pyopencl"):
+            try:
+                import pyopencl  # noqa: F401
+
+                from backends import rocm
+
+                print("[backend] ROCm selected: rocm-smi found, pyopencl installed")
+                return rocm
+            except ImportError:
+                pass
+
+        print("[detect] WARNING: rocm-smi found but no GPU library available, falling through")
+        return None
+
+    # Windows / non-ROCm AMD path: detect via OpenCL platform name
+    try:
+        import pyopencl  # noqa: F401
+    except ImportError:
+        _pip_install("pyopencl")
+
+    if _probe_opencl_amd():
+        from backends import rocm
+
+        print("[backend] ROCm selected: AMD GPU detected via OpenCL (pyopencl path)")
+        return rocm
+
     return None
 
 
