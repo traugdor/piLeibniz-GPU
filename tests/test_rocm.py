@@ -7,6 +7,7 @@ import pytest
 
 
 def _make_cupy_mock() -> ModuleType:
+    """Return a mock cupy that delegates array ops to numpy."""
     cp = MagicMock()
     cp.int64 = np.int64
     cp.float64 = np.float64
@@ -36,10 +37,11 @@ def test_compute_falls_back_to_opencl_when_cupy_missing():
         return math.pi
 
     import backends.rocm as rocm_mod
-    with patch.object(rocm_mod, "_compute_opencl", side_effect=fake_opencl_compute):
-        with patch.dict("sys.modules", {"cupy": None}):
-            from importlib import reload
-            reload(rocm_mod)
+    with patch.dict("sys.modules", {"cupy": None}):
+        from importlib import reload
+        reload(rocm_mod)
+        # Patch _compute_opencl AFTER reload so it is not overwritten
+        with patch.object(rocm_mod, "_compute_opencl", side_effect=fake_opencl_compute):
             tracker = MagicMock()
             result = rocm_mod.compute(10_000, tracker)
     assert result == math.pi
@@ -55,3 +57,15 @@ def test_compute_calls_done_once_via_cupy():
         with patch("backends.rocm.get_chunks", return_value=(5_000, 2)):
             rocm_mod.compute(10_000, tracker)
     tracker.done.assert_called_once()
+
+
+def test_compute_calls_tick_once_per_chunk_via_cupy():
+    cp_mock = _make_cupy_mock()
+    import backends.rocm as rocm_mod
+    with patch.dict("sys.modules", {"cupy": cp_mock}):
+        from importlib import reload
+        reload(rocm_mod)
+        tracker = MagicMock()
+        with patch("backends.rocm.get_chunks", return_value=(5_000, 2)):
+            rocm_mod.compute(10_000, tracker)
+    assert tracker.tick.call_count == 2
