@@ -3,6 +3,7 @@ import os
 
 import numpy as np
 
+from utils.chunker import get_chunks
 from utils.progress import ProgressTracker
 
 FLOAT_DTYPE = np.float64
@@ -27,8 +28,6 @@ def compute(n: int, tracker: ProgressTracker) -> float:
     is used when accumulating chunk partial sums in the main process.
     Returns 4 * (sum of all terms), i.e. the π approximation.
     """
-    from utils.chunker import get_chunks
-
     chunk_size, num_chunks = get_chunks(n, "cpu")
 
     chunks: list[tuple[int, int]] = []

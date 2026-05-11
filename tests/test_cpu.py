@@ -29,7 +29,7 @@ def test_compute_returns_value_close_to_pi():
 
 def test_compute_calls_tick_once_per_chunk():
     tracker = MagicMock()
-    with patch("utils.chunker.get_chunks", return_value=(5_000, 2)):
+    with patch("backends.cpu.get_chunks", return_value=(5_000, 2)):
         result = compute(10_000, tracker)
     assert tracker.tick.call_count == 2
 
@@ -40,8 +40,8 @@ def test_compute_calls_done_once():
     tracker.done.assert_called_once()
 
 
-def test_compute_result_times_four_close_to_pi():
+def test_compute_returns_pi_approx():
     tracker = MagicMock()
     result = compute(1_000, tracker)
-    # result is already pi_approx (4 * partial_sum)
+    # compute() already multiplies by 4 and returns the π approximation
     assert abs(result - math.pi) < 0.01
