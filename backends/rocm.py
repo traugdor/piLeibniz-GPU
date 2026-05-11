@@ -11,17 +11,46 @@ except ImportError:
 
 from utils.chunker import get_chunks
 
+# Each work-group reduces _LOCAL_SIZE threads down to one partial sum.
+# The strided loop lets each thread cover multiple elements, so any chunk
+# size works without a separate bounds-check pass.
+_LOCAL_SIZE = 256
+
 _OPENCL_KERNEL = """
-__kernel void leibniz_chunk(
-    __global double *output,
+#pragma OPENCL EXTENSION cl_khr_fp64 : enable
+#define LOCAL_SIZE 256
+
+__kernel __attribute__((reqd_work_group_size(LOCAL_SIZE, 1, 1)))
+void leibniz_reduce(
+    __global double *group_sums,
     const ulong offset,
     const int chunk_size
 ) {
+    __local double local_buf[LOCAL_SIZE];
+    int lid = get_local_id(0);
     int gid = get_global_id(0);
-    if (gid >= chunk_size) return;
-    ulong k = offset + (ulong)gid;
-    double sign = (k % 2 == 0) ? 1.0 : -1.0;
-    output[gid] = sign / (2.0 * (double)k + 1.0);
+    int global_size = get_global_size(0);
+
+    double acc = 0.0;
+    for (int i = gid; i < chunk_size; i += global_size) {
+        ulong k = offset + (ulong)i;
+        double sign = (k % 2 == 0) ? 1.0 : -1.0;
+        acc += sign / (2.0 * (double)k + 1.0);
+    }
+
+    local_buf[lid] = acc;
+    barrier(CLK_LOCAL_MEM_FENCE);
+
+    for (int stride = LOCAL_SIZE / 2; stride > 0; stride >>= 1) {
+        if (lid < stride) {
+            local_buf[lid] += local_buf[lid + stride];
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+
+    if (lid == 0) {
+        group_sums[get_group_id(0)] = local_buf[0];
+    }
 }
 """
 
@@ -56,14 +85,14 @@ def _compute_cupy(n: int, tracker: ProgressTracker) -> float:
 
 
 def _compute_opencl(n: int, tracker: ProgressTracker) -> float:
-    """Compute via pyopencl with an explicit Leibniz OpenCL C kernel.
+    """Compute via pyopencl with a parallel-reduction Leibniz kernel.
 
-    The GPU reduces each chunk to a scalar via pyopencl.array.sum() so only
-    one float64 transfers back to host per chunk instead of the full chunk buffer.
+    Each work-group of LOCAL_SIZE threads reduces its slice to one value via
+    shared memory.  Only (chunk_size / LOCAL_SIZE) float64 values cross PCIe
+    per chunk (~8 MB vs ~2 GB with a naive element-wise copy).
     """
     try:
         import pyopencl as cl
-        import pyopencl.array as cl_array
     except ImportError as exc:
         raise ImportError(
             "Neither cupy nor pyopencl is available. "
@@ -74,10 +103,13 @@ def _compute_opencl(n: int, tracker: ProgressTracker) -> float:
     ctx = cl.create_some_context(interactive=False)
     queue = cl.CommandQueue(ctx)
     prg = cl.Program(ctx, _OPENCL_KERNEL).build()
-    kernel = cl.Kernel(prg, "leibniz_chunk")
+    kernel = cl.Kernel(prg, "leibniz_reduce")
+    mf = cl.mem_flags
 
-    # Pre-allocate GPU buffer once for the largest possible chunk.
-    output_arr = cl_array.empty(queue, (chunk_size,), dtype=np.float64)
+    # Worst-case number of work-groups across all chunks.
+    max_groups = (chunk_size + _LOCAL_SIZE - 1) // _LOCAL_SIZE
+    group_sums_buf = cl.Buffer(ctx, mf.WRITE_ONLY, max_groups * 8)
+    group_sums_np = np.empty(max_groups, dtype=np.float64)
 
     total = 0.0
     compensation = 0.0
@@ -88,12 +120,15 @@ def _compute_opencl(n: int, tracker: ProgressTracker) -> float:
         if actual_size <= 0:
             break
 
-        # Kernel writes element-wise terms into output_arr[0:actual_size].
-        kernel(queue, (actual_size,), None, output_arr.data, np.uint64(offset), np.int32(actual_size))
+        num_groups = (actual_size + _LOCAL_SIZE - 1) // _LOCAL_SIZE
+        global_size = num_groups * _LOCAL_SIZE
 
-        # GPU-side reduction — only a scalar crosses PCIe per chunk.
-        partial = float(cl_array.sum(output_arr[:actual_size]).get())
+        kernel(queue, (global_size,), (_LOCAL_SIZE,), group_sums_buf, np.uint64(offset), np.int32(actual_size))
+        cl.enqueue_copy(queue, group_sums_np[:num_groups], group_sums_buf)
+        queue.finish()
 
+        # Sum ~1M group results on CPU — trivial compared to the GPU work.
+        partial = float(np.sum(group_sums_np[:num_groups]))
         y = partial - compensation
         t = total + y
         compensation = (t - total) - y
