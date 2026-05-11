@@ -108,8 +108,7 @@ def _try_metal() -> types.ModuleType | None:
     if platform.system() != "Darwin":
         return None
 
-    proc = platform.processor().lower()
-    if "arm" not in proc and "apple" not in proc:
+    if "arm" not in platform.machine().lower():
         return None
 
     try:

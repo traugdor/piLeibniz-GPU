@@ -74,3 +74,10 @@ def test_try_metal_returns_none_on_non_darwin():
     with patch("platform.system", return_value="Windows"):
         result = detect._try_metal()
     assert result is None
+
+
+def test_try_metal_returns_none_on_non_arm_darwin():
+    with patch("platform.system", return_value="Darwin"):
+        with patch("platform.machine", return_value="x86_64"):
+            result = detect._try_metal()
+    assert result is None
