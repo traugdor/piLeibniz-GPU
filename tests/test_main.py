@@ -19,7 +19,8 @@ def test_correct_digits_zero_when_far_off():
 
 
 def test_correct_digits_nine_for_close_approx():
-    approx = math.pi - 1e-9
+    # Use 9e-10 so the true error is < 1e-9, guaranteeing floor gives 9 correct digits
+    approx = math.pi - 9e-10
     assert main_mod._correct_digits(approx) == 9
 
 

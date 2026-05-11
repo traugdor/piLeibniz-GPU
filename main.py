@@ -17,7 +17,7 @@ def _correct_digits(computed: float) -> int:
     error = abs(computed - math.pi)
     if error == 0.0:
         return CORRECT_DIGITS_CAP
-    return min(CORRECT_DIGITS_CAP, max(0, round(-math.log10(error))))
+    return min(CORRECT_DIGITS_CAP, max(0, math.floor(-math.log10(error))))
 
 
 def _print_result(computed: float, elapsed: float) -> None:
@@ -59,9 +59,12 @@ def _prompt_depth() -> int | None:
 def main() -> None:
     """Run the pi_calculator REPL: detect hardware, prompt for depth, print results."""
     import detect
+    from utils.chunker import get_chunks
+    from utils.progress import ProgressTracker
 
     backend = detect.detect_backend()
-    backend_name = backend.__name__.split(".")[-1].upper()
+    backend_key = backend.__name__.split(".")[-1]
+    backend_name = backend_key.upper()
 
     while True:
         n = _prompt_depth()
@@ -69,10 +72,6 @@ def main() -> None:
             print("Goodbye.")
             break
 
-        from utils.chunker import get_chunks
-        from utils.progress import ProgressTracker
-
-        backend_key = backend.__name__.split(".")[-1]
         _, num_chunks = get_chunks(n, backend_key)
         tracker = ProgressTracker(num_chunks)
 
