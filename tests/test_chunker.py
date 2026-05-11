@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from utils.chunker import BYTES_PER_FLOAT64, MIN_CHUNK_SIZE, VRAM_TARGET_FRACTION, get_chunks
+from utils.chunker import BYTES_PER_FLOAT64, BYTES_PER_FLOAT32, MIN_CHUNK_SIZE, VRAM_TARGET_FRACTION, get_chunks
 
 
 def test_rocm_chunk_size_targets_vram_fraction():
@@ -22,7 +22,7 @@ def test_metal_chunk_size_targets_working_set_fraction():
     mock_mc.Device.return_value.recommended_max_working_set_size = free_bytes
     with patch.dict("sys.modules", {"metalcompute": mock_mc}):
         chunk_size, _ = get_chunks(10 ** 9, "metal")
-    expected = int(free_bytes * VRAM_TARGET_FRACTION / BYTES_PER_FLOAT64)
+    expected = int(free_bytes * VRAM_TARGET_FRACTION / BYTES_PER_FLOAT32)
     assert chunk_size == expected
 
 

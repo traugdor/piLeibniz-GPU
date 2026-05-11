@@ -3,6 +3,7 @@ import os
 
 VRAM_TARGET_FRACTION = 0.25
 BYTES_PER_FLOAT64 = 8
+BYTES_PER_FLOAT32 = 4
 MIN_CHUNK_SIZE = 1
 
 
@@ -37,12 +38,15 @@ def _gpu_chunk_size_cupy() -> int:
 
 
 def _gpu_chunk_size_metal() -> int:
-    """Return chunk size targeting VRAM_TARGET_FRACTION of Metal device working set."""
+    """Return chunk size targeting VRAM_TARGET_FRACTION of Metal device working set.
+
+    Uses float32 element size since the Metal kernel allocates float32 arrays.
+    """
     import metalcompute as mc
 
     dev = mc.Device()
     free_bytes = dev.recommended_max_working_set_size
-    return int(free_bytes * VRAM_TARGET_FRACTION / BYTES_PER_FLOAT64)
+    return int(free_bytes * VRAM_TARGET_FRACTION / BYTES_PER_FLOAT32)
 
 
 def _cpu_chunk_size(n: int) -> int:
