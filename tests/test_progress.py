@@ -1,5 +1,4 @@
 import io
-import math
 import sys
 from unittest.mock import patch
 
@@ -8,11 +7,10 @@ import pytest
 from utils.progress import PROGRESS_DOTS, ProgressTracker
 
 
-def test_no_output_before_any_tick():
-    tracker = ProgressTracker(10)
+def test_construction_does_not_print():
     output = io.StringIO()
     with patch("sys.stdout", new=output):
-        pass
+        ProgressTracker(10)
     assert output.getvalue() == ""
 
 
@@ -55,3 +53,12 @@ def test_one_hundred_chunks_prints_exactly_ten_dots():
 
 def test_progress_dots_constant_is_ten():
     assert PROGRESS_DOTS == 10
+
+
+def test_single_chunk_prints_all_ten_dots_on_one_tick():
+    """Single chunk: all 10 dots fire on the only tick."""
+    tracker = ProgressTracker(1)
+    output = io.StringIO()
+    with patch("sys.stdout", new=output):
+        tracker.tick()
+    assert output.getvalue() == "." * 10
