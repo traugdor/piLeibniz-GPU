@@ -56,9 +56,14 @@ def _compute_cupy(n: int, tracker: ProgressTracker) -> float:
 
 
 def _compute_opencl(n: int, tracker: ProgressTracker) -> float:
-    """Compute via pyopencl with an explicit Leibniz OpenCL C kernel."""
+    """Compute via pyopencl with an explicit Leibniz OpenCL C kernel.
+
+    The GPU reduces each chunk to a scalar via pyopencl.array.sum() so only
+    one float64 transfers back to host per chunk instead of the full chunk buffer.
+    """
     try:
         import pyopencl as cl
+        import pyopencl.array as cl_array
     except ImportError as exc:
         raise ImportError(
             "Neither cupy nor pyopencl is available. "
@@ -69,7 +74,10 @@ def _compute_opencl(n: int, tracker: ProgressTracker) -> float:
     ctx = cl.create_some_context(interactive=False)
     queue = cl.CommandQueue(ctx)
     prg = cl.Program(ctx, _OPENCL_KERNEL).build()
-    mf = cl.mem_flags
+    kernel = cl.Kernel(prg, "leibniz_chunk")
+
+    # Pre-allocate GPU buffer once for the largest possible chunk.
+    output_arr = cl_array.empty(queue, (chunk_size,), dtype=np.float64)
 
     total = 0.0
     compensation = 0.0
@@ -80,21 +88,12 @@ def _compute_opencl(n: int, tracker: ProgressTracker) -> float:
         if actual_size <= 0:
             break
 
-        output_np = np.zeros(actual_size, dtype=np.float64)
-        output_buf = cl.Buffer(ctx, mf.WRITE_ONLY, output_np.nbytes)
+        # Kernel writes element-wise terms into output_arr[0:actual_size].
+        kernel(queue, (actual_size,), None, output_arr.data, np.uint64(offset), np.int32(actual_size))
 
-        prg.leibniz_chunk(
-            queue,
-            (actual_size,),
-            None,
-            output_buf,
-            np.uint64(offset),
-            np.int32(actual_size),
-        )
-        cl.enqueue_copy(queue, output_np, output_buf)
-        queue.finish()
+        # GPU-side reduction — only a scalar crosses PCIe per chunk.
+        partial = float(cl_array.sum(output_arr[:actual_size]).get())
 
-        partial = float(np.sum(output_np))
         y = partial - compensation
         t = total + y
         compensation = (t - total) - y
