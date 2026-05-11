@@ -18,8 +18,10 @@ def get_chunks(n: int, backend_type: str) -> tuple[int, int]:
         chunk_size = _gpu_chunk_size_cupy()
     elif backend_type == "metal":
         chunk_size = _gpu_chunk_size_metal()
-    else:
+    elif backend_type == "cpu":
         chunk_size = _cpu_chunk_size(n)
+    else:
+        raise ValueError(f"Unknown backend_type: {backend_type!r}")
 
     chunk_size = max(MIN_CHUNK_SIZE, chunk_size)
     num_chunks = math.ceil((n + 1) / chunk_size)
@@ -31,7 +33,7 @@ def _gpu_chunk_size_cupy() -> int:
     import cupy
 
     free_bytes, _ = cupy.cuda.Device().mem_info
-    return max(MIN_CHUNK_SIZE, int(free_bytes * VRAM_TARGET_FRACTION / BYTES_PER_FLOAT64))
+    return int(free_bytes * VRAM_TARGET_FRACTION / BYTES_PER_FLOAT64)
 
 
 def _gpu_chunk_size_metal() -> int:
@@ -40,10 +42,10 @@ def _gpu_chunk_size_metal() -> int:
 
     dev = mc.Device()
     free_bytes = dev.recommended_max_working_set_size
-    return max(MIN_CHUNK_SIZE, int(free_bytes * VRAM_TARGET_FRACTION / BYTES_PER_FLOAT64))
+    return int(free_bytes * VRAM_TARGET_FRACTION / BYTES_PER_FLOAT64)
 
 
 def _cpu_chunk_size(n: int) -> int:
     """Return chunk size: one chunk per CPU core."""
     cores = os.cpu_count() or 1
-    return max(MIN_CHUNK_SIZE, (n + 1) // cores)
+    return (n + 1) // cores
